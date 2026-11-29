@@ -607,6 +607,16 @@ a.hero:hover{filter:brightness(1.08)}a.hero:focus-visible{outline:3px solid var(
 </style>
 </head>
 <body>
+  <div id="kp-login" style="position:fixed;inset:0;z-index:99999;background:#0b1220;display:flex;align-items:center;justify-content:center;padding:20px;">
+  <form id="kp-login-form" style="background:#fff;padding:28px;border-radius:16px;width:100%;max-width:380px;color:#111;">
+    <h2 style="margin-bottom:20px;">Karts Print</h2>
+    <p style="margin-bottom:16px;">Entre na sua conta</p>
+    <input id="kp-email" type="email" placeholder="Seu e-mail" required style="width:100%;padding:13px;margin-bottom:12px;">
+    <input id="kp-password" type="password" placeholder="Sua senha" required style="width:100%;padding:13px;margin-bottom:16px;">
+    <button type="submit" style="width:100%;padding:14px;background:#2563eb;color:white;border:0;border-radius:8px;">Entrar</button>
+    <p id="kp-login-msg" style="margin-top:12px;"></p>
+  </form>
+</div>
 <div class="app" id="app" data-menu="expanded">
   <aside class="side" id="side" aria-label="Menu lateral">
     <div id="sideBrand"></div>
