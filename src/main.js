@@ -47,36 +47,3 @@ if (formulario) {
     mensagem.textContent = 'Login realizado com sucesso!';
   });
 }
-
-const formulario = document.getElementById('kp-login-form');
-
-if (formulario) {
-  formulario.addEventListener('submit', async (event) => {
-    event.preventDefault();
-
-    const email = document.getElementById('kp-email').value.trim();
-    const senha = document.getElementById('kp-password').value;
-    const mensagem = document.getElementById('kp-login-msg');
-
-    if (!window.kpSupabase) {
-      mensagem.textContent = 'Conexão com Supabase não configurada.';
-      return;
-    }
-
-    mensagem.textContent = 'Verificando acesso...';
-
-    const { data, error } = await window.kpSupabase.auth.signInWithPassword({
-      email,
-      password: senha
-    });
-
-    if (error) {
-      mensagem.textContent = 'Erro: ' + error.message;
-      return;
-    }
-
-    document.getElementById('kp-login').style.display = 'none';
-
-    mensagem.textContent = 'Login realizado com sucesso!';
-  });
-}
