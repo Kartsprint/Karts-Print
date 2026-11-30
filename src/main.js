@@ -13,6 +13,22 @@ if (config.configurado) {
   console.info('[Karts Print] Supabase não configurado:', config.motivo)
 }
 
+// Reconhece uma sessão já iniciada após atualizar a página.
+if (window.kpSupabase) {
+  window.kpSupabase.auth.getSession()
+    .then(({ data, error }) => {
+      if (error) throw error
+
+      if (data.session) {
+        const login = document.getElementById('kp-login')
+        if (login) login.style.display = 'none'
+      }
+    })
+    .catch((erro) => {
+      console.error('[Karts Print] Erro ao verificar sessão:', erro)
+    })
+}
+
 const formulario = document.getElementById('kp-login-form')
 
 if (formulario) {
@@ -30,22 +46,23 @@ if (formulario) {
 
     mensagem.textContent = 'Verificando acesso...'
 
-    const { error } = await window.kpSupabase.auth.signInWithPassword({
-      email,
-      password: senha
-    })
-
-    if (error) {
-      mensagem.textContent = 'Erro: ' + error.message
-      return
-    }
-
     try {
-      mensagem.textContent = 'Enviando seus dados para a nuvem...'
+      const { error: erroLogin } =
+        await window.kpSupabase.auth.signInWithPassword({
+          email,
+          password: senha
+        })
+
+      if (erroLogin) {
+        mensagem.textContent = 'Erro: ' + erroLogin.message
+        return
+      }
 
       if (!window.kpPainelSync) {
         throw new Error('A conexão com os dados do painel não foi encontrada.')
       }
+
+      mensagem.textContent = 'Verificando os dados na nuvem...'
 
       const resultado = await sincronizarInicial(
         window.kpSupabase,
@@ -53,17 +70,45 @@ if (formulario) {
       )
 
       if (resultado.status === 'nuvem_existente') {
-        mensagem.textContent =
-          'Já existem dados na nuvem. Nenhum dado local foi alterado. Precisamos conferir antes de continuar.'
+        if (
+          !resultado.dados ||
+          typeof resultado.dados !== 'object' ||
+          Array.isArray(resultado.dados)
+        ) {
+          throw new Error('Os dados encontrados na nuvem são inválidos.')
+        }
+
+        mensagem.textContent = 'Dados encontrados. Restaurando neste dispositivo...'
+
+        const restaurado =
+          window.kpPainelSync.restaurarDados(resultado.dados)
+
+        if (restaurado !== true) {
+          throw new Error('Não foi possível confirmar a restauração dos dados.')
+        }
+
+        mensagem.textContent = 'Dados restaurados. Atualizando o painel...'
+
+        location.reload()
         return
       }
 
-      document.getElementById('kp-login').style.display = 'none'
-      mensagem.textContent = 'Login realizado e primeira cópia enviada para a nuvem!'
-      
-      console.info('[Karts Print] Primeira sincronização concluída.')
+      if (resultado.status === 'enviado') {
+        const login = document.getElementById('kp-login')
+        if (login) login.style.display = 'none'
+
+        mensagem.textContent = 'Login realizado e primeira cópia enviada para a nuvem!'
+
+        console.info('[Karts Print] Primeira sincronização concluída.')
+        return
+      }
+
+      throw new Error('A sincronização retornou um resultado inesperado.')
+
     } catch (erro) {
-      mensagem.textContent = 'Login realizado, mas houve um erro na sincronização: ' + erro.message
+      mensagem.textContent =
+        'Login realizado, mas houve um erro na sincronização: ' + erro.message
+
       console.error('[Karts Print] Erro na sincronização:', erro)
     }
   })
