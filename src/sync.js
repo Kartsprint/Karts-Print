@@ -1,8 +1,7 @@
 
 /**
- * Sincronização segura do Karts Print com Supabase.
- * Usa atualizado_em para evitar sobrescrever
- * dados remotos que mudaram desde a última leitura.
+ * Sincronização do Karts Print com Supabase.
+ * Inclui proteção de versão e escuta de alterações remotas.
  */
 
 export async function obterDadosDaNuvem(supabase) {
@@ -41,8 +40,6 @@ export async function sincronizarInicial(supabase, obterDadosLocais) {
     };
   }
 
-  const dadosLocais = obterDadosLocais();
-
   const { data: { user }, error: erroLogin } =
     await supabase.auth.getUser();
 
@@ -54,7 +51,7 @@ export async function sincronizarInicial(supabase, obterDadosLocais) {
     .from('dados_painel')
     .insert({
       usuario_id: user.id,
-      dados: dadosLocais
+      dados: obterDadosLocais()
     })
     .select('id, atualizado_em')
     .single();
@@ -86,7 +83,7 @@ export async function salvarDadosNaNuvem(
   }
 
   if (!versaoEsperada) {
-    throw new Error('Versão remota não informada. Atualize os dados antes de salvar.');
+    throw new Error('Versão remota não informada.');
   }
 
   const { data, error } = await supabase
@@ -107,7 +104,7 @@ export async function salvarDadosNaNuvem(
   if (!data) {
     return {
       status: 'conflito',
-      mensagem: 'Os dados da nuvem foram alterados em outro dispositivo. Atualize antes de salvar.'
+      mensagem: 'Os dados da nuvem foram alterados em outro dispositivo.'
     };
   }
 
@@ -115,4 +112,48 @@ export async function salvarDadosNaNuvem(
     status: 'salvo',
     atualizadoEm: data.atualizado_em
   };
+}
+
+/**
+ * Escuta atualizações da linha do usuário na nuvem.
+ */
+export async function ouvirAlteracoesNuvem(
+  supabase,
+  aoAtualizar,
+  aoMudarStatus
+) {
+  if (!supabase) {
+    throw new Error('Supabase não está conectado.');
+  }
+
+  const { data: { user }, error } =
+    await supabase.auth.getUser();
+
+  if (error || !user) {
+    throw new Error('Usuário não autenticado.');
+  }
+
+  const canal = supabase
+    .channel('kp-dados-painel-' + user.id)
+    .on(
+      'postgres_changes',
+      {
+        event: 'UPDATE',
+        schema: 'public',
+        table: 'dados_painel',
+        filter: 'usuario_id=eq.' + user.id
+      },
+      (payload) => {
+        if (payload.new) {
+          aoAtualizar(payload.new);
+        }
+      }
+    )
+    .subscribe((status) => {
+      if (typeof aoMudarStatus === 'function') {
+        aoMudarStatus(status);
+      }
+    });
+
+  return canal;
 }
