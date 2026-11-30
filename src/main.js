@@ -13,15 +13,52 @@ if (config.configurado) {
   console.info('[Karts Print] Supabase não configurado:', config.motivo)
 }
 
-// Reconhece uma sessão já iniciada após atualizar a página.
+// Reconhece a sessão e restaura os dados da nuvem.
 if (window.kpSupabase) {
   window.kpSupabase.auth.getSession()
-    .then(({ data, error }) => {
+    .then(async ({ data, error }) => {
       if (error) throw error
+      if (!data.session) return
 
-      if (data.session) {
-        const login = document.getElementById('kp-login')
+      const login = document.getElementById('kp-login')
+
+      // Evita repetir a restauração depois de atualizar a página.
+      if (sessionStorage.getItem('kp_restauracao_concluida') === '1') {
+        sessionStorage.removeItem('kp_restauracao_concluida')
         if (login) login.style.display = 'none'
+        return
+      }
+
+      try {
+        if (!window.kpPainelSync) {
+          throw new Error('Conexão com os dados do painel não encontrada.')
+        }
+
+        const resultado = await sincronizarInicial(
+          window.kpSupabase,
+          () => window.kpPainelSync.obterDados()
+        )
+
+        if (resultado.status === 'nuvem_existente') {
+          if (
+            !resultado.dados ||
+            typeof resultado.dados !== 'object' ||
+            Array.isArray(resultado.dados)
+          ) {
+            throw new Error('Os dados encontrados na nuvem são inválidos.')
+          }
+
+          window.kpPainelSync.restaurarDados(resultado.dados)
+
+          sessionStorage.setItem('kp_restauracao_concluida', '1')
+          location.reload()
+          return
+        }
+
+        if (login) login.style.display = 'none'
+
+      } catch (erro) {
+        console.error('[Karts Print] Erro ao carregar dados:', erro)
       }
     })
     .catch((erro) => {
@@ -29,6 +66,7 @@ if (window.kpSupabase) {
     })
 }
 
+// Formulário de login.
 const formulario = document.getElementById('kp-login-form')
 
 if (formulario) {
@@ -78,16 +116,12 @@ if (formulario) {
           throw new Error('Os dados encontrados na nuvem são inválidos.')
         }
 
-        mensagem.textContent = 'Dados encontrados. Restaurando neste dispositivo...'
+        mensagem.textContent = 'Restaurando os dados neste dispositivo...'
 
-        const restaurado =
-          window.kpPainelSync.restaurarDados(resultado.dados)
+        window.kpPainelSync.restaurarDados(resultado.dados)
 
-        if (restaurado !== true) {
-          throw new Error('Não foi possível confirmar a restauração dos dados.')
-        }
-
-        mensagem.textContent = 'Dados restaurados. Atualizando o painel...'
+        sessionStorage.setItem('kp_restauracao_concluida', '1')
+        mensagem.textContent = 'Dados restaurados! Atualizando o painel...'
 
         location.reload()
         return
@@ -97,13 +131,14 @@ if (formulario) {
         const login = document.getElementById('kp-login')
         if (login) login.style.display = 'none'
 
-        mensagem.textContent = 'Login realizado e primeira cópia enviada para a nuvem!'
+        mensagem.textContent =
+          'Login realizado e primeira cópia enviada para a nuvem!'
 
         console.info('[Karts Print] Primeira sincronização concluída.')
         return
       }
 
-      throw new Error('A sincronização retornou um resultado inesperado.')
+      throw new Error('Resultado inesperado da sincronização.')
 
     } catch (erro) {
       mensagem.textContent =
