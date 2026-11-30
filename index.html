@@ -4545,6 +4545,34 @@ window.addEventListener('hashchange',()=>{route(true);window.scrollTo(0,0)});
 buildNav();
 applyGlobal(saved);route();
 if(!persistent)toast('info','Este navegador bloqueou o armazenamento local. As alterações valem só até recarregar a página.');
+ 
+// Ponte segura entre o painel e a sincronização na nuvem.
+window.kpPainelSync = {
+  obterDados() {
+    const dados = {};
+    STATE_KEYS().forEach(([chave, valor]) => {
+      dados[chave] = valor === undefined ? null : valor;
+    });
+    return dados;
+  },
+
+  restaurarDados(dados) {
+    if (!dados || typeof dados !== 'object' || Array.isArray(dados)) {
+      throw new Error('Dados inválidos para restauração.');
+    }
+
+    for (const [chave] of STATE_KEYS()) {
+      if (Object.prototype.hasOwnProperty.call(dados, chave)) {
+        if (!store.set(chave, dados[chave])) {
+          throw new Error('Falha ao salvar os dados locais: ' + chave);
+        }
+      }
+    }
+
+    return true;
+  }
+};
+ 
 })();
 </script>
 <script type="module" src="/src/main.js"></script>
