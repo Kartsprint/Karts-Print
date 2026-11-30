@@ -1,11 +1,11 @@
 
 /**
- * Sincronização do Karts Print com Supabase.
- * A primeira sincronização nunca substitui dados locais
- * quando já existe um registro na nuvem.
+ * Sincronização segura do Karts Print com Supabase.
+ * Usa atualizado_em para evitar sobrescrever
+ * dados remotos que mudaram desde a última leitura.
  */
 
-export async function sincronizarInicial(supabase, obterDadosLocais) {
+export async function obterDadosDaNuvem(supabase) {
   if (!supabase) {
     throw new Error('Supabase não está conectado.');
   }
@@ -14,20 +14,25 @@ export async function sincronizarInicial(supabase, obterDadosLocais) {
     await supabase.auth.getUser();
 
   if (erroLogin || !user) {
-    throw new Error('Faça login antes de sincronizar.');
+    throw new Error('Usuário não autenticado.');
   }
 
-  const { data: remoto, error: erroBusca } = await supabase
+  const { data, error } = await supabase
     .from('dados_painel')
     .select('id, dados, atualizado_em')
     .eq('usuario_id', user.id)
     .maybeSingle();
 
-  if (erroBusca) {
-    throw new Error('Erro ao consultar a nuvem: ' + erroBusca.message);
+  if (error) {
+    throw new Error('Erro ao consultar a nuvem: ' + error.message);
   }
 
-  // Se já existem dados na nuvem, não sobrescreve nada.
+  return data;
+}
+
+export async function sincronizarInicial(supabase, obterDadosLocais) {
+  const remoto = await obterDadosDaNuvem(supabase);
+
   if (remoto) {
     return {
       status: 'nuvem_existente',
@@ -36,8 +41,14 @@ export async function sincronizarInicial(supabase, obterDadosLocais) {
     };
   }
 
-  // Primeira sincronização: envia os dados locais.
   const dadosLocais = obterDadosLocais();
+
+  const { data: { user }, error: erroLogin } =
+    await supabase.auth.getUser();
+
+  if (erroLogin || !user) {
+    throw new Error('Usuário não autenticado.');
+  }
 
   const { data, error } = await supabase
     .from('dados_painel')
@@ -45,7 +56,7 @@ export async function sincronizarInicial(supabase, obterDadosLocais) {
       usuario_id: user.id,
       dados: dadosLocais
     })
-    .select()
+    .select('id, atualizado_em')
     .single();
 
   if (error) {
@@ -58,7 +69,15 @@ export async function sincronizarInicial(supabase, obterDadosLocais) {
   };
 }
 
-export async function salvarDadosNaNuvem(supabase, dados) {
+export async function salvarDadosNaNuvem(
+  supabase,
+  dados,
+  versaoEsperada
+) {
+  if (!supabase) {
+    throw new Error('Supabase não está conectado.');
+  }
+
   const { data: { user }, error: erroLogin } =
     await supabase.auth.getUser();
 
@@ -66,19 +85,34 @@ export async function salvarDadosNaNuvem(supabase, dados) {
     throw new Error('Usuário não autenticado.');
   }
 
-  const { error } = await supabase
+  if (!versaoEsperada) {
+    throw new Error('Versão remota não informada. Atualize os dados antes de salvar.');
+  }
+
+  const { data, error } = await supabase
     .from('dados_painel')
-    .upsert({
-      usuario_id: user.id,
+    .update({
       dados,
       atualizado_em: new Date().toISOString()
-    }, {
-      onConflict: 'usuario_id'
-    });
+    })
+    .eq('usuario_id', user.id)
+    .eq('atualizado_em', versaoEsperada)
+    .select('atualizado_em')
+    .maybeSingle();
 
   if (error) {
     throw new Error('Erro ao sincronizar: ' + error.message);
   }
 
-  return true;
+  if (!data) {
+    return {
+      status: 'conflito',
+      mensagem: 'Os dados da nuvem foram alterados em outro dispositivo. Atualize antes de salvar.'
+    };
+  }
+
+  return {
+    status: 'salvo',
+    atualizadoEm: data.atualizado_em
+  };
 }
