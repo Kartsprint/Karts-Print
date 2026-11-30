@@ -789,7 +789,21 @@ let persistent=true;try{localStorage.setItem('kp.__t','1');localStorage.removeIt
 const mem={};
 const store={
   get(k,fb){try{const v=persistent?localStorage.getItem(k):mem[k];return v?JSON.parse(v):fb}catch(e){return fb}},
-  set(k,v){try{const j=JSON.stringify(v);if(persistent)localStorage.setItem(k,j);else mem[k]=j;return true}catch(e){return false}}
+  set(k,v){
+  try{
+    const j=JSON.stringify(v);
+    if(persistent)localStorage.setItem(k,j);
+    else mem[k]=j;
+
+    if(typeof window!=='undefined' && typeof window.kpSyncNotificarAlteracao==='function'){
+      window.kpSyncNotificarAlteracao(k);
+    }
+
+    return true;
+  }catch(e){
+    return false;
+  }
+}
 };
 
 /* ---------- dados de exemplo ---------- */
