@@ -7,7 +7,8 @@ import {
 import {
   sincronizarInicial,
   salvarDadosNaNuvem,
-  ouvirAlteracoesNuvem
+  ouvirAlteracoesNuvem,
+  obterDadosDaNuvem
 } from './sync.js'
 
 const { cliente, config } = criarClienteSupabase()
@@ -28,10 +29,14 @@ let temporizador = null
 let salvando = false
 let envioPendente = false
 let canalRealtime = null
+let conflitoDetectado = false
 
 function definirVersao(versao) {
   versaoAtual = versao || ''
-  if (versaoAtual) localStorage.setItem('kp_sync_versao', versaoAtual)
+
+  if (versaoAtual) {
+    localStorage.setItem('kp_sync_versao', versaoAtual)
+  }
 }
 
 function liberarPainel(mensagem) {
@@ -41,12 +46,14 @@ function liberarPainel(mensagem) {
   const login = document.getElementById('kp-login')
   if (login) login.style.display = 'none'
 
-  console.warn('[Karts Print] Painel liberado com sincronização pausada:', mensagem)
+  console.error('[Karts Print] Sincronização pausada:', mensagem)
 }
 
 function ativarSincronizacao() {
   sincronizacaoAtiva = true
-  console.info('[Karts Print] Envio automático ativado.')
+  conflitoDetectado = false
+
+  console.info('[Karts Print] Sincronização automática ativada.')
 
   if (localStorage.getItem('kp_sync_pendente') === '1') {
     agendarEnvio(500)
@@ -54,7 +61,7 @@ function ativarSincronizacao() {
 }
 
 function agendarEnvio(atraso = 1200) {
-  if (!sincronizacaoAtiva || restaurando) return
+  if (!sincronizacaoAtiva || restaurando || conflitoDetectado) return
 
   if (salvando) {
     envioPendente = true
@@ -66,7 +73,7 @@ function agendarEnvio(atraso = 1200) {
 }
 
 async function enviarAlteracoes() {
-  if (!sincronizacaoAtiva || restaurando) return
+  if (!sincronizacaoAtiva || restaurando || conflitoDetectado) return
 
   if (salvando) {
     envioPendente = true
@@ -88,13 +95,22 @@ async function enviarAlteracoes() {
     )
 
     if (resultado.status === 'conflito') {
+      conflitoDetectado = true
       sincronizacaoAtiva = false
-      console.error('[Karts Print] Conflito. Sincronização pausada.')
+
+      localStorage.setItem('kp_sync_pendente', '1')
+
+      console.error(
+        '[Karts Print] CONFLITO: alterações locais preservadas. ' +
+        'A sincronização foi pausada para evitar perda de dados.'
+      )
+
       return
     }
 
     definirVersao(resultado.atualizadoEm)
     localStorage.removeItem('kp_sync_pendente')
+
     console.info('[Karts Print] Dados enviados para a nuvem.')
 
   } catch (erro) {
@@ -103,7 +119,7 @@ async function enviarAlteracoes() {
   } finally {
     salvando = false
 
-    if (envioPendente && sincronizacaoAtiva) {
+    if (envioPendente && sincronizacaoAtiva && !conflitoDetectado) {
       agendarEnvio(500)
     }
   }
@@ -120,7 +136,7 @@ window.kpSyncNotificarAlteracao = function () {
 }
 
 function restaurarDaNuvem(dados, versao) {
-  if (restaurando) return
+  if (restaurando || !window.kpPainelSync) return
 
   restaurando = true
   sincronizacaoAtiva = false
@@ -128,15 +144,17 @@ function restaurarDaNuvem(dados, versao) {
   try {
     window.kpPainelSync.restaurarDados(dados)
     definirVersao(versao)
-    localStorage.removeItem('kp_sync_pendente')
-    console.info('[Karts Print] Atualização recebida da nuvem.')
-  } catch (erro) {
-    console.error('[Karts Print] Erro ao restaurar:', erro)
-    restaurando = false
-    return
-  }
 
-  location.reload()
+    localStorage.removeItem('kp_sync_pendente')
+
+    console.info('[Karts Print] Dados recebidos da nuvem.')
+
+    location.reload()
+
+  } catch (erro) {
+    restaurando = false
+    console.error('[Karts Print] Erro ao restaurar:', erro)
+  }
 }
 
 async function conectarRealtime() {
@@ -150,9 +168,18 @@ async function conectarRealtime() {
       if (restaurando || salvando) return
       if (registro.atualizado_em === versaoAtual) return
 
-      if (localStorage.getItem('kp_sync_pendente') === '1') {
+      const pendente =
+        localStorage.getItem('kp_sync_pendente') === '1'
+
+      if (pendente) {
+        conflitoDetectado = true
         sincronizacaoAtiva = false
-        console.error('[Karts Print] Alterações locais pendentes. Sincronização pausada.')
+
+        console.error(
+          '[Karts Print] A nuvem mudou enquanto existem alterações locais. ' +
+          'Os dados locais foram preservados; não houve restauração automática.'
+        )
+
         return
       }
 
@@ -160,9 +187,15 @@ async function conectarRealtime() {
         !registro.dados ||
         typeof registro.dados !== 'object' ||
         Array.isArray(registro.dados)
-      ) return
+      ) {
+        console.error('[Karts Print] Dados remotos inválidos.')
+        return
+      }
 
-      restaurarDaNuvem(registro.dados, registro.atualizado_em)
+      restaurarDaNuvem(
+        registro.dados,
+        registro.atualizado_em
+      )
     },
 
     (status) => {
@@ -177,7 +210,7 @@ async function prepararSessao() {
   }
 
   if (!window.kpPainelSync) {
-    throw new Error('Conexão com os dados do painel não encontrada.')
+    throw new Error('Dados do painel não encontrados.')
   }
 
   const resultado = await sincronizarInicial(
@@ -188,6 +221,7 @@ async function prepararSessao() {
   if (resultado.status === 'enviado') {
     definirVersao(resultado.atualizadoEm)
     localStorage.removeItem('kp_sync_pendente')
+
     await conectarRealtime()
     ativarSincronizacao()
     return
@@ -206,10 +240,13 @@ async function prepararSessao() {
   }
 
   const versaoRemota = resultado.atualizadoEm
-  const pendente = localStorage.getItem('kp_sync_pendente') === '1'
+  const pendente =
+    localStorage.getItem('kp_sync_pendente') === '1'
 
   if (!versaoAtual && pendente) {
-    throw new Error('Existem alterações locais pendentes sem versão conhecida.')
+    throw new Error(
+      'Existem alterações locais pendentes sem versão conhecida.'
+    )
   }
 
   if (!versaoAtual) {
@@ -218,7 +255,12 @@ async function prepararSessao() {
   }
 
   if (pendente && versaoAtual !== versaoRemota) {
-    throw new Error('Conflito: a nuvem mudou enquanto existem alterações locais.')
+    conflitoDetectado = true
+
+    throw new Error(
+      'Conflito: existem alterações locais e a nuvem também mudou. ' +
+      'Os dados locais foram preservados.'
+    )
   }
 
   if (pendente) {
@@ -233,11 +275,12 @@ async function prepararSessao() {
   }
 
   definirVersao(versaoRemota)
+
   await conectarRealtime()
   ativarSincronizacao()
 }
 
-// Sessão já existente
+// Recuperar sessão existente
 if (window.kpSupabase) {
   window.kpSupabase.auth.getSession()
     .then(async ({ data, error }) => {
@@ -277,10 +320,11 @@ if (formulario) {
     mensagem.textContent = 'Verificando acesso...'
 
     try {
-      const { error } = await window.kpSupabase.auth.signInWithPassword({
-        email,
-        password: senha
-      })
+      const { error } =
+        await window.kpSupabase.auth.signInWithPassword({
+          email,
+          password: senha
+        })
 
       if (error) {
         mensagem.textContent = 'Erro: ' + error.message
@@ -293,7 +337,9 @@ if (formulario) {
         await prepararSessao()
       } catch (erro) {
         liberarPainel(erro.message)
-        mensagem.textContent = 'Acesso liberado. Sincronização pausada para proteger seus dados.'
+
+        mensagem.textContent =
+          'Acesso liberado. Sincronização pausada para proteger seus dados.'
       }
 
       const login = document.getElementById('kp-login')
