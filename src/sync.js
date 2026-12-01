@@ -1,20 +1,25 @@
 
 /**
- * Sincronização do Karts Print com Supabase.
- * Inclui proteção de versão e escuta de alterações remotas.
+ * Karts Print — Sincronização Supabase
+ * Proteção contra sobrescrita de versões.
  */
 
-export async function obterDadosDaNuvem(supabase) {
+async function obterUsuario(supabase) {
   if (!supabase) {
     throw new Error('Supabase não está conectado.');
   }
 
-  const { data: { user }, error: erroLogin } =
-    await supabase.auth.getUser();
+  const { data, error } = await supabase.auth.getUser();
 
-  if (erroLogin || !user) {
+  if (error || !data.user) {
     throw new Error('Usuário não autenticado.');
   }
+
+  return data.user;
+}
+
+export async function obterDadosDaNuvem(supabase) {
+  const user = await obterUsuario(supabase);
 
   const { data, error } = await supabase
     .from('dados_painel')
@@ -29,7 +34,10 @@ export async function obterDadosDaNuvem(supabase) {
   return data;
 }
 
-export async function sincronizarInicial(supabase, obterDadosLocais) {
+export async function sincronizarInicial(
+  supabase,
+  obterDadosLocais
+) {
   const remoto = await obterDadosDaNuvem(supabase);
 
   if (remoto) {
@@ -40,12 +48,7 @@ export async function sincronizarInicial(supabase, obterDadosLocais) {
     };
   }
 
-  const { data: { user }, error: erroLogin } =
-    await supabase.auth.getUser();
-
-  if (erroLogin || !user) {
-    throw new Error('Usuário não autenticado.');
-  }
+  const user = await obterUsuario(supabase);
 
   const { data, error } = await supabase
     .from('dados_painel')
@@ -71,20 +74,11 @@ export async function salvarDadosNaNuvem(
   dados,
   versaoEsperada
 ) {
-  if (!supabase) {
-    throw new Error('Supabase não está conectado.');
-  }
-
-  const { data: { user }, error: erroLogin } =
-    await supabase.auth.getUser();
-
-  if (erroLogin || !user) {
-    throw new Error('Usuário não autenticado.');
-  }
-
   if (!versaoEsperada) {
     throw new Error('Versão remota não informada.');
   }
+
+  const user = await obterUsuario(supabase);
 
   const { data, error } = await supabase
     .from('dados_painel')
@@ -104,7 +98,8 @@ export async function salvarDadosNaNuvem(
   if (!data) {
     return {
       status: 'conflito',
-      mensagem: 'Os dados da nuvem foram alterados em outro dispositivo.'
+      mensagem:
+        'A nuvem foi alterada em outro dispositivo. Os dados locais foram preservados.'
     };
   }
 
@@ -114,31 +109,19 @@ export async function salvarDadosNaNuvem(
   };
 }
 
-/**
- * Escuta atualizações da linha do usuário na nuvem.
- */
 export async function ouvirAlteracoesNuvem(
   supabase,
   aoAtualizar,
   aoMudarStatus
 ) {
-  if (!supabase) {
-    throw new Error('Supabase não está conectado.');
-  }
-
-  const { data: { user }, error } =
-    await supabase.auth.getUser();
-
-  if (error || !user) {
-    throw new Error('Usuário não autenticado.');
-  }
+  const user = await obterUsuario(supabase);
 
   const canal = supabase
     .channel('kp-dados-painel-' + user.id)
     .on(
       'postgres_changes',
       {
-        event: 'UPDATE',
+        event: '*',
         schema: 'public',
         table: 'dados_painel',
         filter: 'usuario_id=eq.' + user.id
